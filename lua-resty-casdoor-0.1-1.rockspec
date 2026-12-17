@@ -1,6 +1,6 @@
 rockspec_format = "3.0"
 package = "lua-resty-casdoor"
-version = "0.1-0"
+version = "0.1-1"
 source = {
    url = "git+https://github.com/tom2nonames/lua-resty-casdoor.git"
 }
