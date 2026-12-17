@@ -2,7 +2,7 @@ local setmetatable = setmetatable
 
 local cjson  = require("cjson")
 cjson.decode_array_with_array_mt(true)
-
+cjson.encode_empty_table_as_object(false)
 local http   = require("resty.http")
 local mime_sniff = require("mime_sniff")
 local mp = require("multipart-post")

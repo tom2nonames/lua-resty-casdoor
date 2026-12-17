@@ -31,6 +31,7 @@ local path_options = {
     introspect       = "/api/login/oauth/introspect",
     refresh_token    = "/api/login/oauth/refresh_token",
     token_logout     = "/api/login/oauth/logout",
+    login            = "/api/login",
     logout           = "/api/logout",
     userinfo         = "/api/userinfo",
     enforce          = "/api/enforce",
@@ -38,6 +39,7 @@ local path_options = {
     get_all_roles    = "/api/get-all-actions",
     get_all_objects  = "/api/get-all-objects",
     get_all_roles    = "/api/get-all-roles",
+    send_verification_code = "/api/send-verification-code",
 }
 
 function _M.new(self)
@@ -113,19 +115,49 @@ function _M.get_auth_link(self, redirect_uri, state, response_type, scope )
     return data["url"], err
 end
 
-function _M.get_oauth_token(self, code, state)
+--[[
+    grant_type:
+        authorization_code
+            code , state
 
-    local grant_type = "authorization_code"
-    if not code then
-        grant_type =  "client_credentials"
-    end
-    local opts = {
-        grant_type      = grant_type,
+        client_credentials
+            nil
+        verification_code
+            username = code
+            password = state
+            code = nil
+        urn:casdoor:params:oauth:grant-type:verification-code
+            username = code
+            code = state
+]]
+function _M.get_oauth_token(self, code, state, grant_type)
+
+      local opts = {
+        --grant_type      = grant_type,
         client_id       = self.auth_config.ClientId,
         client_secret   = self.auth_config.ClientSecret,
-        code            = code
-     }
+      }
+    if not code then
+        grant_type =  "client_credentials"
+        opts.grant_type = grant_type
 
+    elseif not grant_type then
+        grant_type = "authorization_code"
+        opts.grant_type = grant_type
+        opts.code = code
+    elseif grant_type == "password" then
+        opts.grant_type = grant_type
+        opts.username = code
+        opts.password = state
+        --code = nil
+    elseif grant_type == "verification-code" then
+        opts.grant_type = "password"
+        opts.username = code
+        opts.password = state
+        --opts.scope = "openid profile"
+    end
+
+    ngx.log(ngx.DEBUG, cjson.encode(opts))
     local url = sfmt( "%s%s",
                       self.auth_config.Endpoint,
                       path_options.token )
@@ -276,6 +308,70 @@ function _M.oauth_token_logout(self, token, post_logout_redirect_uri)
     end
 
     return nil, "err: " .. body
+end
+
+function _M.login(self, username, password, code, country_code)
+
+      local query = {
+        clientId = self.auth_config.ClientId,
+        responseType = "code",
+        redirectUri  = self.auth_config.Callback,
+        scope = "read",
+        grant_type = "authorization_code"
+      }
+      local opts = {
+        --grant_type      = grant_type,
+        application = self.auth_config.ApplicationName,
+        autoSignin = true,
+        organization = self.auth_config.OrganizationName,
+        username = username,
+        password = password,
+        code = code,
+        type = "code",
+        contryCode = country_code or "CN",
+      }
+
+
+    ngx.log(ngx.DEBUG, cjson.encode(query))
+    ngx.log(ngx.DEBUG, cjson.encode(opts))
+    local url = sfmt( "%s%s",
+                      self.auth_config.Endpoint,
+                      path_options.login )
+
+    local params = {
+        method  = "POST",
+        headers = {
+            ["Content-Type"] = "application/json; charset=utf-8",
+        },
+        query   = query,
+        body    = cjson.encode(opts),
+        ssl_verify = false,
+        keepalive_timeout = 600,
+        keepalive_pool    = 50
+    }
+
+    local httpc = http.new()
+          httpc:set_timeout(1000)
+
+    local res, err = httpc:request_uri(url, params)
+
+    if not res or err then
+        return nil, err
+    end
+
+    local status_code = res.status
+    local body = res.body
+    local headers = res.headers
+
+    if status_code ~= 200 then
+        return nil, "error: " .. body
+    end
+
+    ngx.log(ngx.DEBUG, body)
+    local data = cjson.decode(body)
+
+    return data, err
+
 end
 
 function _M.logout(self, token, post_logout_redirect_uri)
@@ -572,6 +668,56 @@ function _M.get_all_roles(self, token)
     local data = cjson.decode(body)
 
     return data, err
+end
+
+function _M.send_sms_verify_code(self, phone_number, country_code)
+
+    local opts = {
+        applicationId = "admin/" .. self.auth_config.ApplicationName,
+        type          = "phone",
+        dest          = phone_number,
+        countryCode   = country_code or "CN",
+        method        = "login",
+        captchaType   = "none",
+    }
+
+    local url = sfmt( "%s%s",
+                      self.auth_config.Endpoint,
+                      path_options.send_verification_code )
+
+    local params = {
+        method  = "POST",
+        headers = {
+            ["Content-Type"] = "application/x-www-form-urlencoded",
+        },
+        body    = ngx.encode_args(opts),
+        ssl_verify = false,
+        keepalive_timeout = 600,
+        keepalive_pool    = 50
+    }
+
+    local httpc = http.new()
+          httpc:set_timeout(1000)
+
+    local res, err = httpc:request_uri(url, params)
+
+    if not res or err then
+        return nil, err
+    end
+
+    local status_code = res.status
+    local body = res.body
+    local headers = res.headers
+
+    if status_code ~= 200 then
+        return nil, "error: " .. body
+    end
+
+    ngx.log(ngx.DEBUG, body)
+    local data = cjson.decode(body)
+
+    return data, err
+
 end
 
 return _M
